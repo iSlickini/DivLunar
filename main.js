@@ -1,0 +1,371 @@
+import { Player, lerpAngleDeg, getAngleDeg } from './Player/PlayerManage.js'
+import { PLAYER_DATA } from './Player/PlayerData.js'
+import { Network, makeRoomCode } from './network.js'
+import { HostSync, PeerSync } from './sync.js'
+import { RoomUI } from './room-ui.js'
+import { MapManage } from './Map/MapManage.js'
+
+const FIXED_DT = 1 / 60
+const MAX_FRAME_DT = 0.05
+
+// ---------------------------------------------------------------------------
+// Canvas (opaque context + capped DPR for consistent GPU cost)
+// ---------------------------------------------------------------------------
+const canvas = document.getElementById('game')
+const ctx = canvas.getContext('2d', { alpha: false })
+
+const view = { width: 0, height: 0 }
+const map = new MapManage({ bgColor: '#7b7d8a' })
+
+function resize() {
+  const dpr = Math.min(window.devicePixelRatio || 1, 2)
+  view.width = window.innerWidth
+  view.height = window.innerHeight
+  canvas.width = Math.floor(view.width * dpr)
+  canvas.height = Math.floor(view.height * dpr)
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+  map.resize(view.width, view.height)
+}
+resize()
+window.addEventListener('resize', resize)
+
+// ---------------------------------------------------------------------------
+// UI overlays
+// ---------------------------------------------------------------------------
+const roomContainer = document.createElement('div')
+roomContainer.id = 'room-container'
+document.body.appendChild(roomContainer)
+const roomUI = new RoomUI(roomContainer)
+
+const hudEl = document.createElement('div')
+hudEl.id = 'hud-info'
+hudEl.style.display = 'none'
+document.body.appendChild(hudEl)
+
+const fpsEl = document.createElement('div')
+fpsEl.id = 'fps-counter'
+fpsEl.textContent = '-- FPS'
+document.body.appendChild(fpsEl)
+
+// ---------------------------------------------------------------------------
+// Input tracking (reused objects — zero allocation per frame)
+// ---------------------------------------------------------------------------
+const keys = new Set()
+window.addEventListener('keydown', (e) => keys.add(e.code))
+window.addEventListener('keyup', (e) => keys.delete(e.code))
+window.addEventListener('blur', () => keys.clear())
+
+const mouse = { x: 0, y: 0, moved: false }
+window.addEventListener('mousemove', (e) => {
+  mouse.x = e.clientX
+  mouse.y = e.clientY
+  mouse.moved = true
+})
+
+let inputSeq = 0
+const _localInput = { x: 0, y: 0, angle: 0, seq: 0 }
+const _tempKeys = new Set()
+
+function getInput() {
+  let ix = 0
+  let iy = 0
+  if (keys.has('KeyW') || keys.has('ArrowUp')) iy -= 1
+  if (keys.has('KeyS') || keys.has('ArrowDown')) iy += 1
+  if (keys.has('KeyA') || keys.has('ArrowLeft')) ix -= 1
+  if (keys.has('KeyD') || keys.has('ArrowRight')) ix += 1
+  const len = Math.hypot(ix, iy)
+  if (len > 0) {
+    ix /= len
+    iy /= len
+  }
+  const me = players.get(myUserId)
+  _localInput.x = ix
+  _localInput.y = iy
+  _localInput.angle = me ? me.angle : 0
+  _localInput.seq = inputSeq++
+  return _localInput
+}
+
+function stepPlayerFromInput(player, input, dt) {
+  _tempKeys.clear()
+  if (input.y < 0) _tempKeys.add('KeyW')
+  if (input.y > 0) _tempKeys.add('KeyS')
+  if (input.x < 0) _tempKeys.add('KeyA')
+  if (input.x > 0) _tempKeys.add('KeyD')
+  player.update(dt, _tempKeys, map.bounds)
+}
+
+// ---------------------------------------------------------------------------
+// Players & state
+// ---------------------------------------------------------------------------
+const players = new Map()
+let myUserId = null
+let isHost = false
+let roomCode = ''
+let network = null
+let sync = null
+
+function updateHud() {
+  if (!network || !roomCode) return
+  const n = network.connectedPeerCount
+  const role = isHost ? 'Host' : 'Peer'
+  hudEl.textContent = `${role} · Room: ${roomCode} · ${n} peer${n !== 1 ? 's' : ''}`
+}
+
+function createPlayer(userId, x, y) {
+  const p = new Player({ x, y })
+  players.set(userId, p)
+  return p
+}
+
+function getGameState() {
+  const playersObj = {}
+  for (const [userId, player] of players) {
+    playersObj[userId] = {
+      x: Math.round(player.x * 10) / 10,
+      y: Math.round(player.y * 10) / 10,
+      a: Math.round(player.angle * 10) / 10,
+    }
+  }
+  return { players: playersObj }
+}
+
+function applyGameState(state) {
+  const incoming = state.players
+  if (!incoming) return
+
+  for (const userId in incoming) {
+    const data = incoming[userId]
+    let player = players.get(userId)
+    if (!player) {
+      player = createPlayer(userId, data.x, data.y)
+      if (Number.isFinite(data.a)) {
+        player.angle = data.a
+        player.targetAngle = data.a
+      }
+      continue
+    }
+
+    if (userId === myUserId) {
+      const err = Math.hypot(data.x - player.x, data.y - player.y)
+      if (err > 120) {
+        player.setPosition(data.x, data.y)
+      }
+    } else {
+      player.targetX = data.x
+      player.targetY = data.y
+      if (Number.isFinite(data.a)) player.targetAngle = data.a
+    }
+  }
+
+  for (const userId of players.keys()) {
+    if (!(userId in incoming)) {
+      players.delete(userId)
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Network lifecycle
+// ---------------------------------------------------------------------------
+function onPeerJoin({ userId }) {
+  const n = network.connectedPeerCount
+  roomUI.setPeerCount(n)
+  updateHud()
+  if (!isHost && !players.has(userId)) {
+    createPlayer(userId, map.centerX, map.centerY)
+  }
+}
+
+function onPeerLeave({ userId }) {
+  if (userId) players.delete(userId)
+  roomUI.setPeerCount(network.connectedPeerCount)
+  updateHud()
+}
+
+function onError(err) {
+  console.error('[network]', err)
+  roomUI.setStatus('Network error: ' + (err.message || err.code))
+}
+
+async function startGame(info) {
+  myUserId = info.userId
+  isHost = info.isHost
+  roomCode = info.code
+
+  roomUI.hide()
+  hudEl.style.display = 'block'
+  updateHud()
+
+  if (!players.has(myUserId)) {
+    createPlayer(myUserId, map.centerX, map.centerY)
+  }
+
+  if (isHost) {
+    // Fixed-timestep loop runs simulation; HostSync only broadcasts at 20 Hz
+    sync = new HostSync(network, getInput, () => {}, getGameState)
+    sync.start()
+  } else {
+    sync = new PeerSync(
+      network,
+      getInput,
+      (input) => network.sendInput(input),
+      applyGameState
+    )
+    sync.start()
+    network.onGameState = applyGameState
+  }
+
+  let lastTime = performance.now()
+  let accumulator = 0
+  let fpsFrames = 0
+  let fpsLastUpdate = lastTime
+
+  function loop(now) {
+    const dt = Math.min((now - lastTime) / 1000, MAX_FRAME_DT)
+    lastTime = now
+    accumulator += dt
+
+    // 1. Fixed 60 Hz simulation step (identical speed on 60Hz, 144Hz, 180Hz)
+    if (isHost) {
+      while (accumulator >= FIXED_DT) {
+        const localInput = getInput()
+        const me = players.get(myUserId)
+        if (me) stepPlayerFromInput(me, localInput, FIXED_DT)
+
+        const peerInputs = network.getPeerInputs()
+        for (const uid in peerInputs) {
+          let p = players.get(uid)
+          if (!p) p = createPlayer(uid, map.centerX, map.centerY)
+          stepPlayerFromInput(p, peerInputs[uid], FIXED_DT)
+        }
+        accumulator -= FIXED_DT
+      }
+    } else {
+      const me = players.get(myUserId)
+      while (accumulator >= FIXED_DT) {
+        if (me) me.update(FIXED_DT, keys, map.bounds)
+        accumulator -= FIXED_DT
+      }
+
+      // Smooth remote players from 20 Hz snapshots to full monitor FPS
+      const interp = 1 - Math.exp(-14 * dt)
+      for (const [userId, player] of players) {
+        if (userId !== myUserId) {
+          player.x += (player.targetX - player.x) * interp
+          player.y += (player.targetY - player.y) * interp
+        }
+      }
+    }
+
+    const alpha = accumulator / FIXED_DT
+    const turnBlend = 1 - Math.exp(-PLAYER_DATA.turnSmooth * dt)
+
+    const me = players.get(myUserId)
+    if (me) {
+      const rx = me.prevX + (me.x - me.prevX) * alpha
+      const ry = me.prevY + (me.y - me.prevY) * alpha
+      map.updateCamera(rx, ry)
+      if (mouse.moved) {
+        me.angle = getAngleDeg(rx, ry, mouse.x + map.camLeft, mouse.y + map.camTop)
+      }
+    }
+
+    // Smoothly rotate remote players (both Host and Peer)
+    if (isHost) {
+      const peerInputs = network.getPeerInputs()
+      for (const uid in peerInputs) {
+        const p = players.get(uid)
+        const a = peerInputs[uid].angle
+        if (p && Number.isFinite(a)) p.targetAngle = a
+      }
+    }
+    for (const [userId, player] of players) {
+      if (userId !== myUserId) {
+        player.angle = lerpAngleDeg(player.angle, player.targetAngle, turnBlend)
+      }
+    }
+
+    // 2. FPS readout (~4x/sec)
+    fpsFrames += 1
+    const elapsed = now - fpsLastUpdate
+    if (elapsed >= 250) {
+      if (elapsed < 1000) {
+        fpsEl.textContent = `${Math.round((fpsFrames * 1000) / elapsed)} FPS`
+      }
+      fpsFrames = 0
+      fpsLastUpdate = now
+    }
+
+    // 3. Render map frame + interpolated players
+    map.drawBackground(ctx)
+    map.beginCamera(ctx)
+
+    for (const [userId, player] of players) {
+      if (isHost || userId === myUserId) {
+        const rx = player.prevX + (player.x - player.prevX) * alpha
+        const ry = player.prevY + (player.y - player.prevY) * alpha
+        player.draw(ctx, rx, ry)
+      } else {
+        player.draw(ctx, player.x, player.y)
+      }
+    }
+
+    map.endCamera(ctx)
+
+    requestAnimationFrame(loop)
+  }
+
+  requestAnimationFrame(loop)
+}
+
+async function onCreate() {
+  const code = makeRoomCode()
+  network = new Network()
+  network.onPeerJoin = onPeerJoin
+  network.onPeerLeave = onPeerLeave
+  network.onError = onError
+  const info = await network.joinGameRoom(code, true)
+  roomUI.setPeerCount(info.peerCount)
+  roomUI.showHost(info.code, info.peerCount)
+  await startGame(info)
+}
+
+async function onJoinCode() {
+  const inputEl = roomContainer.querySelector('#room-code-input')
+  const code = inputEl.value.trim().toUpperCase()
+  if (!code || code.length !== 6) {
+    roomUI.setStatus('Enter a 6-char room code')
+    return
+  }
+
+  network = new Network()
+  network.onPeerJoin = onPeerJoin
+  network.onPeerLeave = onPeerLeave
+  network.onError = onError
+  network.onGameState = applyGameState
+  const info = await network.joinGameRoom(code, false)
+  roomUI.setPeerCount(info.peerCount)
+  roomUI.showJoined(info.code, info.peerCount)
+  await startGame(info)
+}
+
+async function onQuick() {
+  const code = makeRoomCode()
+  network = new Network()
+  network.onPeerJoin = onPeerJoin
+  network.onPeerLeave = onPeerLeave
+  network.onError = onError
+  const info = await network.joinGameRoom(code, true)
+  roomUI.setPeerCount(info.peerCount)
+  roomUI.showHost(info.code, info.peerCount)
+  await startGame(info)
+}
+
+roomUI.onCreate(onCreate)
+roomUI.onJoin(() => roomUI.showJoinForm())
+roomUI.onQuick(onQuick)
+roomUI.onJoinCode(onJoinCode)
+roomUI.onClose(() => { location.reload() })
+
+roomUI.showLobby()
