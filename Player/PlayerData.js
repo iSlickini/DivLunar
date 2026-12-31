@@ -12,7 +12,7 @@ export const PLAYER_DATA = {
     scale: 1, // 1 = original UserHead.png size
   },
   hands: {
-    scale: 100,
+    scale: 1,
     left: { x: 20, y: -18 }, // +x = forward, -y = left
     right: { x: 20, y: 18 }, // +x = forward, +y = right
   },
