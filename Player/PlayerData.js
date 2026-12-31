@@ -17,7 +17,7 @@ export const PLAYER_DATA = {
     right: { x: 20, y: 18 }, // +x = forward, +y = right
   },
   sprites: {
-    head: './User/User.png',
+    head: './User/User2.png',
     hand: './User/UserHand2.png',
   },
 }
