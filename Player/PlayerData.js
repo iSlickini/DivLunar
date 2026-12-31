@@ -1,5 +1,5 @@
 export const PLAYER_DATA = {
-  maxSpeed: 340,
+  maxSpeed: 3400,
   accel: 14,
   friction: 10,
   stopEpsilon: 0.5,
