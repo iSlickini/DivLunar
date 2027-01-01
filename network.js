@@ -3,9 +3,7 @@ import { joinRoom } from 'https://esm.sh/trystero@0.27.0?bundle'
 const APP_ID = 'divlunar.game'
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789' // no ambiguous chars
 
-// TURN / STUN relay config (Metered free tier).
-// Paste your own iceServers array here from the Metered dashboard.
-// Anyone can inspect client JS via F12, so keep it on a capped/free plan.
+
 const RTC_CONFIG = {
   iceServers: [
     { urls: "stun:stun.relay.metered.ca:80" },
@@ -24,14 +22,6 @@ export function makeRoomCode() {
   return code
 }
 
-/**
- * Thin wrapper around Trystero for DivLunar's Host-Peer Star topology.
- *
- * - Host creates/joins a game room, owns the authoritative game state.
- * - Peers join the same room, send input to the host.
- *
- * Trystero handles WebRTC signaling via public relays (no game server).
- */
 export class Network {
   constructor() {
     this.room = null
@@ -41,14 +31,14 @@ export class Network {
     this.roomCode = null
     this.connectedPeers = new Map() // peerId -> { userId }
 
-    this._gameState = null   // trystero makeState('game')  -> host writes, all read
-    this._inputState = null  // trystero makeUserState('input') -> each peer writes own slot
+    this._gameState = null   
+    this._inputState = null  
 
-    // Callbacks set by the game layer
-    this.onGameState = null   // (state)        peers: host's authoritative state
-    this.onPeerJoin = null    // ({peerId, userId})
-    this.onPeerLeave = null   // ({peerId})
-    this.onError = null       // (err)
+    
+    this.onGameState = null   
+    this.onPeerJoin = null    
+    this.onPeerLeave = null   
+    this.onError = null       
   }
 
   /**
@@ -103,7 +93,7 @@ export class Network {
     }
   }
 
-  // ---- Host only ----
+  
 
   /** Broadcast the authoritative game state to all peers. */
   broadcastState(state) {
