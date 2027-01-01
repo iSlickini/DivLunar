@@ -9,9 +9,9 @@ import { MapManage } from './Map/MapManage.js'
 const FIXED_DT = 1 / 60
 const MAX_FRAME_DT = 0.05
 
-// ---------------------------------------------------------------------------
-// Canvas (opaque context + capped DPR for consistent GPU cost)
-// ---------------------------------------------------------------------------
+
+// Canvas 
+
 const canvas = document.getElementById('game')
 const ctx = canvas.getContext('2d', { alpha: false })
 
@@ -30,27 +30,44 @@ function resize() {
 resize()
 window.addEventListener('resize', resize)
 
-// ---------------------------------------------------------------------------
+
 // UI overlays
-// ---------------------------------------------------------------------------
+
 const roomContainer = document.createElement('div')
 roomContainer.id = 'room-container'
 document.body.appendChild(roomContainer)
 const roomUI = new RoomUI(roomContainer)
 
-const hudEl = document.createElement('div')
-hudEl.id = 'hud-info'
-hudEl.style.display = 'none'
-document.body.appendChild(hudEl)
+const hudWrap = document.createElement('div')
+hudWrap.id = 'hud-wrap'
+hudWrap.innerHTML = `
+  <div id="hud-info"></div>
+  <button id="btn-leave">Leave</button>
+`
+document.body.appendChild(hudWrap)
+const hudEl = hudWrap.querySelector('#hud-info')
+
+const hostLostEl = document.createElement('div')
+hostLostEl.id = 'host-lost-banner'
+hostLostEl.innerHTML = `
+  <div id="host-lost-card">
+    <p>Host disconnected</p>
+    <div id="host-lost-actions">
+      <button id="btn-swap-host">Host New Room</button>
+      <button id="btn-lost-lobby">Back to Lobby</button>
+    </div>
+  </div>
+`
+document.body.appendChild(hostLostEl)
 
 const fpsEl = document.createElement('div')
 fpsEl.id = 'fps-counter'
 fpsEl.textContent = '-- FPS'
 document.body.appendChild(fpsEl)
 
-// ---------------------------------------------------------------------------
-// Input tracking (reused objects — zero allocation per frame)
-// ---------------------------------------------------------------------------
+
+// Input tracking
+
 const keys = new Set()
 window.addEventListener('keydown', (e) => keys.add(e.code))
 window.addEventListener('keyup', (e) => keys.delete(e.code))
@@ -96,9 +113,9 @@ function stepPlayerFromInput(player, input, dt) {
   player.update(dt, _tempKeys, map.bounds)
 }
 
-// ---------------------------------------------------------------------------
+
 // Players & state
-// ---------------------------------------------------------------------------
+
 const players = new Map()
 let myUserId = null
 let isHost = false
@@ -107,6 +124,8 @@ let isJoining = false
 let everConnected = false
 let joinStartedAt = 0
 let gameStarted = false
+let hostUserId = null
+let rafId = 0
 const matchmaking = new MatchMManage({
   roomUI,
   NetworkClass: Network,
@@ -162,11 +181,12 @@ function getGameState() {
       a: Math.round(player.angle * 10) / 10,
     }
   }
-  return { players: playersObj }
+  return { hostId: myUserId, players: playersObj }
 }
 
 function applyGameState(state) {
   if (!gameStarted) return
+  if (state.hostId) hostUserId = state.hostId
   const incoming = state.players
   if (!incoming) return
 
@@ -201,9 +221,33 @@ function applyGameState(state) {
   }
 }
 
-// ---------------------------------------------------------------------------
 // Network lifecycle
-// ---------------------------------------------------------------------------
+
+async function stopGame() {
+  gameStarted = false
+  if (rafId) {
+    cancelAnimationFrame(rafId)
+    rafId = 0
+  }
+  if (sync) {
+    sync.stop()
+    sync = null
+  }
+  if (network) {
+    await network.leave()
+    network = null
+  }
+  players.clear()
+  myUserId = null
+  hostUserId = null
+  isHost = false
+  roomCode = ''
+  everConnected = false
+  isJoining = false
+  hudWrap.style.display = 'none'
+  hostLostEl.style.display = 'none'
+}
+
 function onPeerJoin({ peerId, userId }) {
   everConnected = true
   const ms = joinStartedAt ? Math.round(performance.now() - joinStartedAt) : 0
@@ -221,6 +265,13 @@ function onPeerLeave({ userId }) {
   if (userId) players.delete(userId)
   roomUI.setPeerCount(network.connectedPeerCount)
   updateHud()
+
+  if (!isHost && gameStarted && everConnected) {
+    const hostLeft = (hostUserId && userId === hostUserId) || network.connectedPeerCount === 0
+    if (hostLeft) {
+      hostLostEl.style.display = 'flex'
+    }
+  }
 }
 
 window.addEventListener('beforeunload', () => {
@@ -237,10 +288,11 @@ async function startGame(info) {
   gameStarted = true
   myUserId = info.userId
   isHost = info.isHost
+  hostUserId = isHost ? myUserId : null
   roomCode = info.code
 
   roomUI.hide()
-  hudEl.style.display = 'block'
+  hudWrap.style.display = 'flex'
   updateHud()
 
   if (!players.has(myUserId)) {
@@ -273,6 +325,7 @@ async function startGame(info) {
   let fpsLastUpdate = lastTime
 
   function loop(now) {
+    if (!gameStarted) return
     const dt = Math.min((now - lastTime) / 1000, MAX_FRAME_DT)
     lastTime = now
     accumulator += dt
@@ -364,10 +417,10 @@ async function startGame(info) {
 
     map.endCamera(ctx)
 
-    requestAnimationFrame(loop)
+    rafId = requestAnimationFrame(loop)
   }
 
-  requestAnimationFrame(loop)
+  rafId = requestAnimationFrame(loop)
 }
 
 async function connectRoom(code, hostFlag) {
@@ -429,5 +482,20 @@ roomUI.onJoin(() => roomUI.showJoinForm())
 roomUI.onQuick(() => matchmaking.startQuickJoin())
 roomUI.onJoinCode(onJoinCode)
 roomUI.onClose(onCloseOverlay)
+
+hudWrap.querySelector('#btn-leave').addEventListener('click', async () => {
+  await stopGame()
+  roomUI.showLobby()
+})
+
+hostLostEl.querySelector('#btn-lost-lobby').addEventListener('click', async () => {
+  await stopGame()
+  roomUI.showLobby()
+})
+
+hostLostEl.querySelector('#btn-swap-host').addEventListener('click', async () => {
+  await stopGame()
+  await connectRoom(makeRoomCode(), true)
+})
 
 roomUI.showLobby()

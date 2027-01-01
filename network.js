@@ -3,14 +3,10 @@ import { joinRoom } from 'https://esm.sh/trystero@0.27.0?bundle'
 const APP_ID = 'divlunar.game'
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789' // no ambiguous chars
 
-
 const RTC_CONFIG = {
   iceServers: [
-    { urls: "stun:stun.relay.metered.ca:80" },
-    { urls: "turn:global.relay.metered.ca:80", username: "440e1800fc7dbfa4a1c2b5a2", credential: "bL2bOlhbS58Wy9ya" },
-    { urls: "turn:global.relay.metered.ca:80?transport=tcp", username: "440e1800fc7dbfa4a1c2b5a2", credential: "bL2bOlhbS58Wy9ya" },
-    { urls: "turn:global.relay.metered.ca:443", username: "440e1800fc7dbfa4a1c2b5a2", credential: "bL2bOlhbS58Wy9ya" },
-    { urls: "turns:global.relay.metered.ca:443?transport=tcp", username: "440e1800fc7dbfa4a1c2b5a2", credential: "bL2bOlhbS58Wy9ya" },
+    { urls: 'stun:stun.l.google.com:19302' },
+    { urls: 'stun:stun.cloudflare.com:3478' },
   ],
 }
 

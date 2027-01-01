@@ -21,21 +21,92 @@ body {
   cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Ccircle cx='6' cy='6' r='3' fill='%23ffffff' stroke='%23000000' stroke-width='1.5'/%3E%3C/svg%3E") 6 6, crosshair;
 }
 
-/* ----- Top-left HUD pill ----- */
-#hud-info {
+#hud-wrap {
   position: fixed;
   top: 12px;
   left: 14px;
   z-index: 100;
-  padding: 4px 10px;
+  display: none;
+  align-items: center;
+  gap: 8px;
+}
+
+#hud-info {
+  padding: 6px 10px;
   border-radius: 6px;
-  background: rgba(15, 20, 38, 0.7);
+  background: rgba(15, 20, 38, 0.78);
   border: 1px solid #30364d;
   color: #e6edf3;
   font: 600 12px/1 ui-monospace, SFMono-Regular, Menlo, monospace;
   font-variant-numeric: tabular-nums;
   pointer-events: none;
   user-select: none;
+}
+
+#btn-leave {
+  padding: 6px 10px;
+  border-radius: 6px;
+  background: rgba(33, 38, 61, 0.88);
+  border: 1px solid #4b5563;
+  color: #e6edf3;
+  font: 600 12px/1 system-ui, -apple-system, sans-serif;
+  cursor: pointer;
+}
+
+#btn-leave:hover {
+  background: #374151;
+  border-color: #9ca3af;
+}
+
+#host-lost-banner {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  background: rgba(8, 11, 22, 0.72);
+  backdrop-filter: blur(4px);
+  font-family: system-ui, -apple-system, sans-serif;
+}
+
+#host-lost-card {
+  background: #161b2e;
+  border: 1px solid #3b4668;
+  border-radius: 14px;
+  padding: 22px 24px;
+  text-align: center;
+  color: #e6edf3;
+  min-width: 260px;
+}
+
+#host-lost-card p {
+  margin: 0 0 14px;
+  font-size: 0.95rem;
+  color: #fca5a5;
+  font-weight: 600;
+}
+
+#host-lost-actions {
+  display: flex;
+  gap: 8px;
+  justify-content: center;
+}
+
+#host-lost-actions button {
+  padding: 8px 14px;
+  border-radius: 8px;
+  border: 1px solid #303a58;
+  background: #1e2640;
+  color: #e6edf3;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+#btn-swap-host {
+  background: linear-gradient(135deg, #38bdf8 0%, #0ea5e9 100%) !important;
+  border-color: #7dd3fc !important;
+  color: #081221 !important;
 }
 
 /* ----- FPS counter ----- */
