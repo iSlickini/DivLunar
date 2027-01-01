@@ -25,20 +25,25 @@ export class RoomUI {
           <h1>DivLunar</h1>
           <p id="room-status">Multiplayer Lobby</p>
 
-          <div id="room-actions" style="display:flex; gap:8px; margin:12px 0; flex-wrap:wrap;">
+          <div id="room-actions">
             <button id="btn-create">Create Room</button>
             <button id="btn-join">Join Room</button>
             <button id="btn-quick">Quick Join</button>
           </div>
 
-          <div id="room-join-form" style="display:none; margin:12px 0; display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
-            <input type="text" id="room-code-input" placeholder="6-char code" maxlength="6" style="width:150px; padding:6px;" />
+          <div id="room-join-form" style="display:none;">
+            <input type="text" id="room-code-input" placeholder="6-char code" maxlength="6" />
             <button id="btn-join-code">Join</button>
           </div>
 
-          <div id="room-info" style="margin-top:12px; font-size:0.9rem; color:#93c5fd; display:none;"></div>
+          <div id="mm-box" style="display:none;">
+            <div id="mm-spinner"></div>
+            <div id="mm-count">1 / 2 Players</div>
+          </div>
 
-          <button id="btn-close" style="margin-top:12px; display:none;">Close</button>
+          <div id="room-info" style="display:none;"></div>
+
+          <button id="btn-close" style="display:none;">Close</button>
         </div>
       </div>
     `
@@ -68,43 +73,58 @@ export class RoomUI {
   onJoinCode(cb) { this._onJoinCode = cb }
   onClose(cb) { this._onClose = cb }
 
-  /** Initial lobby state */
-  showLobby() {
-    this.container.style.display = 'flex'
-    this.container.querySelector('#room-actions').style.display = 'flex'
+  _hideAllSections() {
+    this.container.querySelector('#room-actions').style.display = 'none'
     this.container.querySelector('#room-join-form').style.display = 'none'
+    this.container.querySelector('#mm-box').style.display = 'none'
+    this.container.querySelector('#mm-box').classList.remove('mm-found')
     this.container.querySelector('#room-info').style.display = 'none'
     this.container.querySelector('#btn-close').style.display = 'none'
+    this.container.querySelector('#btn-close').textContent = 'Close'
+  }
+
+  showLobby() {
+    this.container.style.display = 'flex'
+    this._hideAllSections()
+    this.container.querySelector('#room-actions').style.display = 'flex'
     this.container.querySelector('#room-status').textContent = 'Multiplayer Lobby'
   }
 
-  /** Host view after creating a room */
+  showMatchmaking(count, needed, statusText = 'Finding players...', found = false) {
+    this.container.style.display = 'flex'
+    this._hideAllSections()
+    const box = this.container.querySelector('#mm-box')
+    box.style.display = 'flex'
+    box.classList.toggle('mm-found', found)
+    this.container.querySelector('#mm-count').textContent = `${count} / ${needed} Players`
+    this.container.querySelector('#room-status').textContent = statusText
+    const closeBtn = this.container.querySelector('#btn-close')
+    closeBtn.style.display = 'inline-block'
+    closeBtn.textContent = 'Cancel'
+  }
+
   showHost(code, peerCount) {
     this.container.style.display = 'flex'
-    this.container.querySelector('#room-actions').style.display = 'none'
-    this.container.querySelector('#room-join-form').style.display = 'none'
+    this._hideAllSections()
     this._setInfo(`Hosting — Room: ${code} (${peerCount} peer${peerCount !== 1 ? 's' : ''})`)
     this.container.querySelector('#btn-close').style.display = 'inline-block'
     this.container.querySelector('#room-status').textContent = 'Hosting'
   }
 
-  /** Peer view after joining a room */
   showJoined(code, peerCount) {
     this.container.style.display = 'flex'
-    this.container.querySelector('#room-actions').style.display = 'none'
-    this.container.querySelector('#room-join-form').style.display = 'none'
+    this._hideAllSections()
     this._setInfo(`Joined — Room: ${code} (${peerCount} peer${peerCount !== 1 ? 's' : ''})`)
     this.container.querySelector('#btn-close').style.display = 'inline-block'
     this.container.querySelector('#room-status').textContent = 'Connected'
   }
 
-  /** Show the 6-char code entry form */
   showJoinForm() {
     this.container.style.display = 'flex'
-    this.container.querySelector('#room-actions').style.display = 'none'
+    this._hideAllSections()
     this.container.querySelector('#room-join-form').style.display = 'flex'
-    this.container.querySelector('#room-info').style.display = 'none'
     this.container.querySelector('#btn-close').style.display = 'inline-block'
+    this.container.querySelector('#btn-close').textContent = 'Back'
     this.container.querySelector('#room-status').textContent = 'Join Room'
     this.container.querySelector('#room-code-input').value = ''
     this.container.querySelector('#room-code-input').focus()
@@ -121,7 +141,7 @@ export class RoomUI {
   setPeerCount(n) {
     const info = this.container.querySelector('#room-info')
     if (info.style.display === 'none') return
-    const code = this.container.querySelector('#room-info').dataset.code || ''
+    const code = info.dataset.code || ''
     info.textContent = n === 0 ? `Room: ${code}` : `Room: ${code} (${n} peer${n !== 1 ? 's' : ''})`
   }
 

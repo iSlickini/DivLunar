@@ -3,6 +3,7 @@ import { PLAYER_DATA } from './Player/PlayerData.js'
 import { Network, makeRoomCode } from './network.js'
 import { HostSync, PeerSync } from './sync.js'
 import { RoomUI } from './room-ui.js'
+import { MatchMManage } from './Matchmaking/MatchMManage.js'
 import { MapManage } from './Map/MapManage.js'
 
 const FIXED_DT = 1 / 60
@@ -102,14 +103,48 @@ const players = new Map()
 let myUserId = null
 let isHost = false
 let roomCode = ''
+let isJoining = false
+let everConnected = false
+let joinStartedAt = 0
+let gameStarted = false
+const matchmaking = new MatchMManage({
+  roomUI,
+  NetworkClass: Network,
+  onError,
+  onMatchReady: async ({ network: net, info, joinStartedAt: startedAt }) => {
+    network = net
+    joinStartedAt = startedAt
+    everConnected = net.connectedPeerCount > 0
+
+    network.onPeerJoin = onPeerJoin
+    network.onPeerLeave = onPeerLeave
+    network.onError = onError
+    network.onGameState = info.isHost ? null : applyGameState
+
+    await startGame(info)
+  },
+})
 let network = null
 let sync = null
 
 function updateHud() {
   if (!network || !roomCode) return
   const n = network.connectedPeerCount
-  const role = isHost ? 'Host' : 'Peer'
-  hudEl.textContent = `${role} · Room: ${roomCode} · ${n} peer${n !== 1 ? 's' : ''}`
+
+  if (isHost) {
+    hudEl.textContent =
+      n === 0
+        ? `Host · Room: ${roomCode} · Waiting...`
+        : `Host · Room: ${roomCode} · ${n} peer${n !== 1 ? 's' : ''}`
+  } else {
+    if (n > 0) {
+      hudEl.textContent = `Peer · Room: ${roomCode} · Connected`
+    } else if (everConnected) {
+      hudEl.textContent = `Peer · Room: ${roomCode} · Host disconnected`
+    } else {
+      hudEl.textContent = `Peer · Room: ${roomCode} · Connecting...`
+    }
+  }
 }
 
 function createPlayer(userId, x, y) {
@@ -131,6 +166,7 @@ function getGameState() {
 }
 
 function applyGameState(state) {
+  if (!gameStarted) return
   const incoming = state.players
   if (!incoming) return
 
@@ -168,20 +204,29 @@ function applyGameState(state) {
 // ---------------------------------------------------------------------------
 // Network lifecycle
 // ---------------------------------------------------------------------------
-function onPeerJoin({ userId }) {
-  const n = network.connectedPeerCount
-  roomUI.setPeerCount(n)
+function onPeerJoin({ peerId, userId }) {
+  everConnected = true
+  const ms = joinStartedAt ? Math.round(performance.now() - joinStartedAt) : 0
+  console.log(`[net] peer joined in ${ms}ms`, peerId, userId)
+
+  roomUI.setPeerCount(network.connectedPeerCount)
   updateHud()
-  if (!isHost && !players.has(userId)) {
+  if (userId && !players.has(userId)) {
     createPlayer(userId, map.centerX, map.centerY)
   }
 }
 
 function onPeerLeave({ userId }) {
+  console.log('[net] peer left', userId)
   if (userId) players.delete(userId)
   roomUI.setPeerCount(network.connectedPeerCount)
   updateHud()
 }
+
+window.addEventListener('beforeunload', () => {
+  if (matchmaking.network) matchmaking.network.leave()
+  network?.leave()
+})
 
 function onError(err) {
   console.error('[network]', err)
@@ -189,6 +234,7 @@ function onError(err) {
 }
 
 async function startGame(info) {
+  gameStarted = true
   myUserId = info.userId
   isHost = info.isHost
   roomCode = info.code
@@ -199,6 +245,11 @@ async function startGame(info) {
 
   if (!players.has(myUserId)) {
     createPlayer(myUserId, map.centerX, map.centerY)
+  }
+  for (const { userId } of network.connectedPeers.values()) {
+    if (userId && !players.has(userId)) {
+      createPlayer(userId, map.centerX, map.centerY)
+    }
   }
 
   if (isHost) {
@@ -319,53 +370,64 @@ async function startGame(info) {
   requestAnimationFrame(loop)
 }
 
-async function onCreate() {
-  const code = makeRoomCode()
-  network = new Network()
-  network.onPeerJoin = onPeerJoin
-  network.onPeerLeave = onPeerLeave
-  network.onError = onError
-  const info = await network.joinGameRoom(code, true)
-  roomUI.setPeerCount(info.peerCount)
-  roomUI.showHost(info.code, info.peerCount)
-  await startGame(info)
+async function connectRoom(code, hostFlag) {
+  if (isJoining || matchmaking.active) return
+  isJoining = true
+  everConnected = false
+  joinStartedAt = performance.now()
+  roomUI.setStatus(hostFlag ? 'Creating room...' : 'Joining room...')
+
+  try {
+    network = new Network()
+    network.onPeerJoin = onPeerJoin
+    network.onPeerLeave = onPeerLeave
+    network.onError = onError
+    if (!hostFlag) network.onGameState = applyGameState
+
+    const info = await network.joinGameRoom(code, hostFlag)
+    roomUI.setPeerCount(info.peerCount)
+    if (hostFlag) roomUI.showHost(info.code, info.peerCount)
+    else roomUI.showJoined(info.code, info.peerCount)
+    await startGame(info)
+  } catch (err) {
+    console.error('[net] failed to join', err)
+    roomUI.setStatus('Failed to connect — try again')
+    isJoining = false
+  }
 }
 
-async function onJoinCode() {
+function onCreate() {
+  return connectRoom(makeRoomCode(), true)
+}
+
+function onJoinCode() {
   const inputEl = roomContainer.querySelector('#room-code-input')
   const code = inputEl.value.trim().toUpperCase()
   if (!code || code.length !== 6) {
     roomUI.setStatus('Enter a 6-char room code')
     return
   }
-
-  network = new Network()
-  network.onPeerJoin = onPeerJoin
-  network.onPeerLeave = onPeerLeave
-  network.onError = onError
-  network.onGameState = applyGameState
-  const info = await network.joinGameRoom(code, false)
-  roomUI.setPeerCount(info.peerCount)
-  roomUI.showJoined(info.code, info.peerCount)
-  await startGame(info)
+  return connectRoom(code, false)
 }
 
-async function onQuick() {
-  const code = makeRoomCode()
-  network = new Network()
-  network.onPeerJoin = onPeerJoin
-  network.onPeerLeave = onPeerLeave
-  network.onError = onError
-  const info = await network.joinGameRoom(code, true)
-  roomUI.setPeerCount(info.peerCount)
-  roomUI.showHost(info.code, info.peerCount)
-  await startGame(info)
+async function onCloseOverlay() {
+  if (matchmaking.active) {
+    await matchmaking.cancel()
+    return
+  }
+  if (network) {
+    await network.leave()
+    network = null
+  }
+  isJoining = false
+  everConnected = false
+  roomUI.showLobby()
 }
 
 roomUI.onCreate(onCreate)
 roomUI.onJoin(() => roomUI.showJoinForm())
-roomUI.onQuick(onQuick)
+roomUI.onQuick(() => matchmaking.startQuickJoin())
 roomUI.onJoinCode(onJoinCode)
-roomUI.onClose(() => { location.reload() })
+roomUI.onClose(onCloseOverlay)
 
 roomUI.showLobby()

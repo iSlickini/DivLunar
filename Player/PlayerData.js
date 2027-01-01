@@ -1,5 +1,5 @@
 export const PLAYER_DATA = {
-  maxSpeed: 3400,
+  maxSpeed: 340,
   accel: 14,
   friction: 10,
   stopEpsilon: 0.5,
@@ -7,7 +7,7 @@ export const PLAYER_DATA = {
   turnSmooth: 18, 
   fallbackColor: '#00ff88',
   fallbackRadius: 24,
-  layers: ['hands', 'head'], // back -> front (head overlaps hands)
+  layers: ['hands', 'head'],
   head: {
     scale: 1, // 1 = original UserHead.png size
   },
