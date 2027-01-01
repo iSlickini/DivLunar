@@ -3,6 +3,19 @@ import { joinRoom } from 'https://esm.sh/trystero@0.27.0?bundle'
 const APP_ID = 'divlunar.game'
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789' // no ambiguous chars
 
+// TURN / STUN relay config (Metered free tier).
+// Paste your own iceServers array here from the Metered dashboard.
+// Anyone can inspect client JS via F12, so keep it on a capped/free plan.
+const RTC_CONFIG = {
+  iceServers: [
+    { urls: "stun:stun.relay.metered.ca:80" },
+    { urls: "turn:global.relay.metered.ca:80", username: "440e1800fc7dbfa4a1c2b5a2", credential: "bL2bOlhbS58Wy9ya" },
+    { urls: "turn:global.relay.metered.ca:80?transport=tcp", username: "440e1800fc7dbfa4a1c2b5a2", credential: "bL2bOlhbS58Wy9ya" },
+    { urls: "turn:global.relay.metered.ca:443", username: "440e1800fc7dbfa4a1c2b5a2", credential: "bL2bOlhbS58Wy9ya" },
+    { urls: "turns:global.relay.metered.ca:443?transport=tcp", username: "440e1800fc7dbfa4a1c2b5a2", credential: "bL2bOlhbS58Wy9ya" },
+  ],
+}
+
 export function makeRoomCode() {
   let code = ''
   for (let i = 0; i < 6; i++) {
@@ -49,7 +62,7 @@ export class Network {
 
     // identity: 'none' => each tab gets a fresh ephemeral userId,
     // so 2-tab local testing works in one browser profile.
-    const room = joinRoom({ appId: APP_ID, identity: 'none' }, code)
+    const room = joinRoom({ appId: APP_ID, identity: 'none', rtcConfig: RTC_CONFIG }, code)
     this.room = room
 
     room.onPeerJoin(({ peerId, userId }) => {
